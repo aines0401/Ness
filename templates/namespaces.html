@@ -1,0 +1,471 @@
+{% extends "base.html" %}
+
+{% block content %}
+<header class="page-header">
+  <div class="breadcrumb">הקצאת משאבים / <span>Namespaces</span></div>
+  <h1>יצירת Namespace חדש</h1>
+  <p class="subtitle">פתיחת Pull Request ב-Azure DevOps להוספת פרויקט חדש לקובץ <code dir="ltr">values.yaml</code>.</p>
+</header>
+
+<div id="feedback" class="alert hidden" role="alert"></div>
+
+<div class="two-col">
+  <form id="ns-form" class="form-col" novalidate>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>פרטי Namespace</h2>
+      </div>
+
+      <div class="field">
+        <label for="ns-name">שם ה-Namespace <span class="req">*</span></label>
+        <input id="ns-name" type="text" dir="ltr" maxlength="63" placeholder="ns-test" autocomplete="off" required>
+        <div id="name-hint" class="hint">אותיות קטנות באנגלית (a-z), ספרות ומקפים בלבד — DNS-1123 (עד 63 תווים).</div>
+      </div>
+
+      <label class="check-row">
+        <input id="delete-protection" type="checkbox" checked>
+        <span class="check-copy">
+          <strong>הגנת מחיקה של ArgoCD</strong>
+          <code dir="ltr">argocd.argoproj.io/sync-options: Delete=false</code>
+        </span>
+      </label>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>מכסת משאבים <span class="muted" dir="ltr">ResourceQuota</span></h2>
+        <label class="toggle-inline">
+          <input id="rq-enabled" type="checkbox" checked>
+          <span>מופעל</span>
+        </label>
+      </div>
+
+      <div id="rq-body">
+        <div class="segmented" role="tablist">
+          <button type="button" class="seg-btn active" data-mode="preset">גודל קבוע (Preset)</button>
+          <button type="button" class="seg-btn" data-mode="custom">התאמה אישית (Custom)</button>
+        </div>
+
+        <div id="preset-panel" class="size-grid" dir="ltr">
+          <button type="button" class="size-card" data-size="xs">
+            <div class="size-top"><span class="size-name">XS</span><span class="size-pods">10 pods</span></div>
+            <div class="size-meta">Req 2c / 2Gi</div>
+            <div class="size-meta">Lim 4c / 4Gi</div>
+          </button>
+          <button type="button" class="size-card active" data-size="s">
+            <div class="size-top"><span class="size-name">S</span><span class="size-pods">20 pods</span></div>
+            <div class="size-meta">Req 4c / 4Gi</div>
+            <div class="size-meta">Lim 8c / 8Gi</div>
+          </button>
+          <button type="button" class="size-card" data-size="m">
+            <div class="size-top"><span class="size-name">M</span><span class="size-pods">30 pods</span></div>
+            <div class="size-meta">Req 8c / 8Gi</div>
+            <div class="size-meta">Lim 16c / 16Gi</div>
+          </button>
+          <button type="button" class="size-card" data-size="l">
+            <div class="size-top"><span class="size-name">L</span><span class="size-pods">40 pods</span></div>
+            <div class="size-meta">Req 16c / 16Gi</div>
+            <div class="size-meta">Lim 32c / 32Gi</div>
+          </button>
+          <button type="button" class="size-card" data-size="xl">
+            <div class="size-top"><span class="size-name">XL</span><span class="size-pods">50 pods</span></div>
+            <div class="size-meta">Req 32c / 32Gi</div>
+            <div class="size-meta">Lim 64c / 64Gi</div>
+          </button>
+        </div>
+
+        <div id="custom-panel" class="custom-grid hidden" dir="ltr">
+          <div class="field">
+            <label for="c-pods">pods</label>
+            <input id="c-pods" type="number" min="1" value="20">
+          </div>
+          <div class="field">
+            <label for="c-req-cpu">requests.cpu</label>
+            <input id="c-req-cpu" type="text" value="4">
+          </div>
+          <div class="field">
+            <label for="c-req-mem">requests.memory</label>
+            <input id="c-req-mem" type="text" value="4Gi">
+          </div>
+          <div class="field">
+            <label for="c-lim-cpu">limits.cpu</label>
+            <input id="c-lim-cpu" type="text" value="8">
+          </div>
+          <div class="field">
+            <label for="c-lim-mem">limits.memory</label>
+            <input id="c-lim-mem" type="text" value="8Gi">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>הרשאות <span class="muted" dir="ltr">roleBindings.instances</span></h2>
+        <button type="button" id="add-rb-btn" class="btn-secondary">+ הוספת הרשאה</button>
+      </div>
+      <div class="rb-head">
+        <span>סוג</span>
+        <span>שם קבוצה / משתמש</span>
+        <span>תפקיד</span>
+        <span>שם ה-Binding</span>
+        <span></span>
+      </div>
+      <div id="rb-list" class="rb-list"></div>
+    </section>
+
+    <div class="form-actions">
+      <button type="submit" id="submit-btn" class="btn-primary" disabled>פתיחת Pull Request ◂</button>
+    </div>
+  </form>
+
+  <aside class="preview-col">
+    <div class="editor-panel">
+      <div class="editor-bar">
+        <div class="editor-file">
+          <span class="file-name" dir="ltr">values.yaml</span>
+          <span class="file-note">תחת <code dir="ltr">projects:</code></span>
+        </div>
+        <button type="button" id="copy-btn" class="btn-ghost">העתקה</button>
+      </div>
+      <pre id="yaml-preview" class="yaml-box" dir="ltr"></pre>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const DNS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+  const state = { quotaMode: "preset", presetSize: "s", rawYaml: "", submitting: false, nameTouched: false };
+
+  const el = {
+    form: document.getElementById("ns-form"),
+    name: document.getElementById("ns-name"),
+    nameHint: document.getElementById("name-hint"),
+    delProt: document.getElementById("delete-protection"),
+    rqEnabled: document.getElementById("rq-enabled"),
+    rqBody: document.getElementById("rq-body"),
+    presetPanel: document.getElementById("preset-panel"),
+    customPanel: document.getElementById("custom-panel"),
+    cPods: document.getElementById("c-pods"),
+    cReqCpu: document.getElementById("c-req-cpu"),
+    cReqMem: document.getElementById("c-req-mem"),
+    cLimCpu: document.getElementById("c-lim-cpu"),
+    cLimMem: document.getElementById("c-lim-mem"),
+    rbList: document.getElementById("rb-list"),
+    addRbBtn: document.getElementById("add-rb-btn"),
+    preview: document.getElementById("yaml-preview"),
+    copyBtn: document.getElementById("copy-btn"),
+    submitBtn: document.getElementById("submit-btn"),
+    feedback: document.getElementById("feedback"),
+  };
+
+  const quoteYaml = (s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  const escHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  function highlightYaml(raw) {
+    return raw.split("\n").map((line) => {
+      const m = line.match(/^(\s*(?:-\s+)?)([^:\n]+)(:)(.*)$/);
+      if (!m) return escHtml(line);
+      const [, prefix, key, colon, val] = m;
+      const cls = /^\s*"/.test(val) ? "yv-str" : /^\s*(true|false|\d+)$/.test(val) ? "yv-lit" : "yv-val";
+      return `${escHtml(prefix)}<span class="yk">${escHtml(key)}</span>${colon}<span class="${cls}">${escHtml(val)}</span>`;
+    }).join("\n");
+  }
+
+  function showFeedback(type, bodyHtml) {
+    el.feedback.className = `alert alert-${type}`;
+    el.feedback.innerHTML = `<div class="alert-body">${bodyHtml}</div><button type="button" class="alert-close" aria-label="סגירה">✕</button>`;
+    el.feedback.querySelector(".alert-close").addEventListener("click", () => el.feedback.classList.add("hidden"));
+  }
+
+  function isNameValid() {
+    const v = el.name.value.trim();
+    return v.length > 0 && v.length <= 63 && DNS_RE.test(v);
+  }
+
+  function updateSubmitState() {
+    el.submitBtn.disabled = state.submitting || !isNameValid();
+  }
+
+  function validateNameInput() {
+    const v = el.name.value.trim();
+    const ok = isNameValid();
+    if (!v) {
+      el.name.classList.toggle("invalid", state.nameTouched);
+      el.nameHint.className = state.nameTouched ? "hint hint-warn" : "hint";
+      el.nameHint.textContent = state.nameTouched
+        ? "יש להזין שם Namespace תקין (אותיות קטנות, ספרות ומקפים)."
+        : "אותיות קטנות באנגלית (a-z), ספרות ומקפים בלבד — DNS-1123 (עד 63 תווים).";
+    } else {
+      el.name.classList.toggle("invalid", !ok);
+      el.nameHint.className = ok ? "hint hint-ok" : "hint hint-warn";
+      el.nameHint.textContent = ok
+        ? "✓ שם Namespace תקין."
+        : "✕ מותר רק אותיות קטנות (a-z), ספרות ומקפים פנימיים (עד 63 תווים).";
+    }
+    updateSubmitState();
+    return ok;
+  }
+
+  function syncAutoNames() {
+    const ns = el.name.value.trim() || "ns-test";
+    el.rbList.querySelectorAll(".rb-row").forEach((row) => {
+      const nameInput = row.querySelector(".rb-name");
+      const role = row.querySelector(".rb-role").value;
+      if (nameInput.dataset.custom !== "true") {
+        nameInput.value = `${ns}-${role}`;
+      }
+    });
+  }
+
+  function addRoleRow(defaults = {}) {
+    const ns = el.name.value.trim() || "ns-test";
+    const role = defaults.role || "infra-view";
+    const row = document.createElement("div");
+    row.className = "rb-row";
+    row.innerHTML = `
+      <select class="rb-kind" dir="ltr" aria-label="סוג">
+        <option value="Group" ${defaults.kind !== "User" ? "selected" : ""}>Group</option>
+        <option value="User" ${defaults.kind === "User" ? "selected" : ""}>User</option>
+      </select>
+      <input class="rb-subject" type="text" placeholder="Test Group" value="${defaults.subject || ""}">
+      <select class="rb-role" dir="ltr" aria-label="תפקיד">
+        <option value="infra-view" ${role === "infra-view" ? "selected" : ""}>infra-view</option>
+        <option value="admin" ${role === "admin" ? "selected" : ""}>admin</option>
+      </select>
+      <input class="rb-name" type="text" dir="ltr" value="${ns}-${role}" title="שם ה-RoleBinding">
+      <button type="button" class="btn-icon rb-remove" title="הסרה">✕</button>
+    `;
+
+    const rbNameInput = row.querySelector(".rb-name");
+    rbNameInput.addEventListener("input", () => {
+      rbNameInput.dataset.custom = rbNameInput.value.trim() ? "true" : "false";
+      renderPreview();
+    });
+    row.querySelector(".rb-role").addEventListener("change", () => {
+      if (rbNameInput.dataset.custom !== "true") {
+        rbNameInput.value = `${el.name.value.trim() || "ns-test"}-${row.querySelector(".rb-role").value}`;
+      }
+      renderPreview();
+    });
+    row.querySelector(".rb-kind").addEventListener("change", renderPreview);
+    row.querySelector(".rb-subject").addEventListener("input", renderPreview);
+    row.querySelector(".rb-remove").addEventListener("click", () => {
+      if (el.rbList.children.length > 1) {
+        row.remove();
+        renderPreview();
+      }
+    });
+
+    el.rbList.appendChild(row);
+    renderPreview();
+  }
+
+  function resetForm() {
+    el.name.value = "";
+    state.nameTouched = false;
+    el.delProt.checked = true;
+    el.rqEnabled.checked = true;
+    el.rqBody.classList.remove("hidden");
+    state.quotaMode = "preset";
+    state.presetSize = "s";
+    document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === "preset"));
+    el.presetPanel.classList.remove("hidden");
+    el.customPanel.classList.add("hidden");
+    document.querySelectorAll(".size-card").forEach((c) => c.classList.toggle("active", c.dataset.size === "s"));
+    el.cPods.value = "20";
+    el.cReqCpu.value = "4";
+    el.cReqMem.value = "4Gi";
+    el.cLimCpu.value = "8";
+    el.cLimMem.value = "8Gi";
+    el.rbList.innerHTML = "";
+    addRoleRow({ kind: "Group", role: "infra-view" });
+    el.feedback.classList.add("hidden");
+    validateNameInput();
+    el.name.focus();
+  }
+
+  function collectPayload() {
+    const ns = el.name.value.trim();
+    const roleBindings = [...el.rbList.querySelectorAll(".rb-row")].map((row) => ({
+      name: row.querySelector(".rb-name").value.trim(),
+      subjectKind: row.querySelector(".rb-kind").value,
+      subjectName: row.querySelector(".rb-subject").value.trim(),
+      role: row.querySelector(".rb-role").value,
+    }));
+
+    const resourceQuota = { enabled: el.rqEnabled.checked };
+    if (resourceQuota.enabled) {
+      resourceQuota.mode = state.quotaMode;
+      if (state.quotaMode === "preset") {
+        resourceQuota.defaultValues = state.presetSize;
+      } else {
+        resourceQuota.customValues = {
+          pods: Number(el.cPods.value) || 0,
+          "requests.cpu": el.cReqCpu.value.trim(),
+          "requests.memory": el.cReqMem.value.trim(),
+          "limits.cpu": el.cLimCpu.value.trim(),
+          "limits.memory": el.cLimMem.value.trim(),
+        };
+      }
+    }
+
+    return {
+      name: ns,
+      deleteProtection: el.delProt.checked,
+      resourceQuota,
+      roleBindings,
+    };
+  }
+
+  function buildYaml(spec) {
+    const ns = spec.name || "ns-test";
+    const lines = [`  - name: ${ns}`];
+
+    if (spec.deleteProtection) {
+      lines.push("    annotations:");
+      lines.push("      argocd.argoproj.io/sync-options: Delete=false");
+    }
+
+    const rq = spec.resourceQuota;
+    lines.push("    resourceQuota:");
+    lines.push(`      enabled: ${rq.enabled ? "true" : "false"}`);
+    if (rq.enabled) {
+      lines.push("      hard:");
+      if (rq.mode === "preset") {
+        lines.push(`        defaultValues: ${rq.defaultValues}`);
+      } else {
+        const cv = rq.customValues;
+        lines.push("        customValues:");
+        lines.push(`          pods: ${cv.pods}`);
+        lines.push(`          requests.cpu: ${cv["requests.cpu"]}`);
+        lines.push(`          requests.memory: ${cv["requests.memory"]}`);
+        lines.push(`          limits.cpu: ${cv["limits.cpu"]}`);
+        lines.push(`          limits.memory: ${cv["limits.memory"]}`);
+      }
+    }
+
+    lines.push("    roleBindings:");
+    lines.push("      instances:");
+    spec.roleBindings.forEach((rb) => {
+      const rbName = rb.name || `${ns}-${rb.role}`;
+      const subj = rb.subjectName || "Test Group";
+      lines.push(`        - name: ${rbName}`);
+      lines.push("          subjects:");
+      lines.push(`            - kind: ${rb.subjectKind}`);
+      lines.push(`              name: ${quoteYaml(subj)}`);
+      lines.push("          roleRef:");
+      lines.push("            kind: ClusterRole");
+      lines.push(`            name: ${rb.role}`);
+    });
+    return lines.join("\n");
+  }
+
+  function renderPreview() {
+    state.rawYaml = buildYaml(collectPayload());
+    el.preview.innerHTML = highlightYaml(state.rawYaml);
+  }
+
+  el.name.addEventListener("input", () => {
+    state.nameTouched = true;
+    validateNameInput();
+    syncAutoNames();
+    renderPreview();
+  });
+
+  el.delProt.addEventListener("change", renderPreview);
+  el.rqEnabled.addEventListener("change", () => {
+    el.rqBody.classList.toggle("hidden", !el.rqEnabled.checked);
+    renderPreview();
+  });
+
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.quotaMode = btn.dataset.mode;
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      el.presetPanel.classList.toggle("hidden", state.quotaMode !== "preset");
+      el.customPanel.classList.toggle("hidden", state.quotaMode !== "custom");
+      renderPreview();
+    });
+  });
+
+  document.querySelectorAll(".size-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      state.presetSize = card.dataset.size;
+      document.querySelectorAll(".size-card").forEach((c) => c.classList.toggle("active", c === card));
+      renderPreview();
+    });
+  });
+
+  [el.cPods, el.cReqCpu, el.cReqMem, el.cLimCpu, el.cLimMem].forEach((inp) =>
+    inp.addEventListener("input", renderPreview)
+  );
+
+  el.addRbBtn.addEventListener("click", () => addRoleRow());
+
+  let copyTimer;
+  el.copyBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(state.rawYaml);
+      clearTimeout(copyTimer);
+      el.copyBtn.textContent = "הועתק! ✓";
+      copyTimer = setTimeout(() => (el.copyBtn.textContent = "העתקה"), 2000);
+    } catch (_) {}
+  });
+
+  el.form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (state.submitting) return;
+    state.nameTouched = true;
+    if (!validateNameInput()) {
+      el.name.focus();
+      return;
+    }
+
+    const payload = collectPayload();
+    if (payload.roleBindings.some((rb) => !rb.subjectName)) {
+      showFeedback("error", "<strong>✕ שגיאת ולידציה:</strong> יש למלא שם קבוצה או משתמש בכל שורת הרשאה.");
+      return;
+    }
+
+    state.submitting = true;
+    updateSubmitState();
+    el.submitBtn.classList.add("loading");
+    el.submitBtn.textContent = "יוצר PR...";
+    el.feedback.classList.add("hidden");
+
+    try {
+      const res = await fetch("/api/namespaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showFeedback("error", `<strong>✕ הבקשה נכשלה:</strong> ${escHtml(data.error || "שגיאה לא ידועה.")}`);
+      } else {
+        const prLabel = data.prId ? `Pull Request #${escHtml(String(data.prId))}` : "Pull Request";
+        showFeedback(
+          "success",
+          `<strong>✓ ${prLabel} נוצר בהצלחה!</strong> ` +
+            `<a href="${escHtml(data.prUrl)}" target="_blank" rel="noopener noreferrer">צפייה ב-PR ב-Azure DevOps ◂</a>` +
+            `<button type="button" id="reset-btn" class="btn-reset">יצירת Namespace נוסף</button>`
+        );
+        document.getElementById("reset-btn").addEventListener("click", resetForm);
+      }
+    } catch (err) {
+      showFeedback("error", `<strong>✕ שגיאת תקשורת:</strong> ${escHtml(err.message)}`);
+    } finally {
+      state.submitting = false;
+      el.submitBtn.classList.remove("loading");
+      el.submitBtn.textContent = "פתיחת Pull Request ◂";
+      updateSubmitState();
+    }
+  });
+
+  addRoleRow({ kind: "Group", role: "infra-view" });
+  validateNameInput();
+})();
+</script>
+{% endblock %}
