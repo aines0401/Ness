@@ -1,6 +1,7 @@
 import logging
 
 from flask import Flask, jsonify, redirect, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from gitops_manager import redact_secrets
 from routes.namespaces import namespaces_bp
@@ -23,6 +24,7 @@ def _configure_logging(flask_app: Flask) -> None:
 
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 _configure_logging(app)
 app.register_blueprint(namespaces_bp)
 
