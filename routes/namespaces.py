@@ -19,6 +19,24 @@ def _yaml_quote(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _slugify(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def _clean_subject_for_rb(subject_name: str) -> str:
+    cleaned = re.sub(r"(?:\s*-\s*)?\bnon[\s-]+interactive\b", " ", subject_name, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:\s*-\s*)?\bni\b", " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bteam\b", " ", cleaned, flags=re.IGNORECASE)
+    return _slugify(cleaned)
+
+
+def _default_rb_name(ns_name: str, subject_name: str, role: str) -> str:
+    ns_base = re.sub(r"^ns-", "", ns_name) or ns_name
+    subj_slug = _clean_subject_for_rb(subject_name)
+    parts = [ns_base, subj_slug, role] if subj_slug else [ns_base, role]
+    return "-".join(parts)[:63].rstrip("-")
+
+
 def validate_payload(data: dict) -> dict:
     if not isinstance(data, dict):
         raise ValidationError("Invalid JSON payload.")
@@ -79,7 +97,7 @@ def validate_payload(data: dict) -> dict:
         kind = str(rb.get("subjectKind", "Group")).strip()
         subject_name = str(rb.get("subjectName", "")).strip()
         role = str(rb.get("role", "")).strip()
-        rb_name = str(rb.get("name", "")).strip() or f"{name}-{role}"
+        rb_name = str(rb.get("name", "")).strip() or _default_rb_name(name, subject_name, role)
 
         if kind not in VALID_SUBJECT_KINDS:
             raise ValidationError(f"RoleBinding #{idx}: Subject kind must be Group or User.")
@@ -87,7 +105,7 @@ def validate_payload(data: dict) -> dict:
             raise ValidationError(f"RoleBinding #{idx}: Subject name is required.")
         if role not in VALID_ROLES:
             raise ValidationError(f"RoleBinding #{idx}: Role must be infra-view or admin.")
-        if not DNS_1123_RE.match(rb_name):
+        if len(rb_name) > 63 or not DNS_1123_RE.match(rb_name):
             raise ValidationError(f"RoleBinding #{idx}: Name '{rb_name}' must be DNS-1123 lowercase.")
 
         bindings.append(

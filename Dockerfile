@@ -32,4 +32,4 @@ USER 1001
 
 EXPOSE 8080
 
-CMD ["gunicorn", "-w", "2", "-b", "0.0.0.0:8080", "app:app"]
+CMD ["gunicorn", "-w", "2", "--threads", "4", "-k", "gthread", "--timeout", "60", "-b", "0.0.0.0:8080", "app:app"]

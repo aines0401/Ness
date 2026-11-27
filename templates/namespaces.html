@@ -4,7 +4,7 @@
 <header class="page-header">
   <div class="breadcrumb">הקצאת משאבים / <span>Namespaces</span></div>
   <h1>יצירת Namespace חדש</h1>
-  <p class="subtitle">פתיחת Pull Request ב-Azure DevOps להוספת פרויקט חדש לקובץ <code dir="ltr">values.yaml</code>.</p>
+  <p class="subtitle">יוצרים Namespace בקלות ונס יכין את ה-PR.</p>
 </header>
 
 <div id="feedback" class="alert hidden" role="alert"></div>
@@ -19,24 +19,25 @@
       <div class="field">
         <label for="ns-name">שם ה-Namespace <span class="req">*</span></label>
         <input id="ns-name" type="text" dir="ltr" maxlength="63" placeholder="ns-test" autocomplete="off" required>
-        <div id="name-hint" class="hint">אותיות קטנות באנגלית (a-z), ספרות ומקפים בלבד (עד 63 תווים).</div>
+        <div id="name-hint" class="hint">באנגלית, ספרות ומקפים בלבד ועד 63 תווים.</div>
       </div>
 
       <label class="check-row">
         <input id="delete-protection" type="checkbox" checked>
         <span class="check-copy">
-          <strong>הגנת מחיקה של ArgoCD</strong>
-          <code dir="ltr">argocd.argoproj.io/sync-options: Delete=false</code>
+          <strong>נעילת מחיקה (Delete Protection)</strong>
+          <span class="hint">מונע מחיקה מקרית של ה-Namespace בסנכרון של ArgoCD</span>
         </span>
+        <span class="badge-rec">מומלץ</span>
       </label>
     </section>
 
     <section class="panel">
       <div class="panel-head">
-        <h2>מכסת משאבים <span class="muted" dir="ltr">ResourceQuota</span></h2>
+        <h2>הגבלת משאבים ל-Namespace (CPU וזיכרון)</h2>
         <label class="toggle-inline">
           <input id="rq-enabled" type="checkbox" checked>
-          <span>מופעל</span>
+          <span>הפעלת מכסות לסביבה</span>
         </label>
       </div>
 
@@ -101,14 +102,14 @@
 
     <section class="panel">
       <div class="panel-head">
-        <h2>הרשאות <span class="muted" dir="ltr">roleBindings.instances</span></h2>
+        <h2>הרשאות וגישה לקבוצות</h2>
         <button type="button" id="add-rb-btn" class="btn-secondary">+ הוספת הרשאה</button>
       </div>
       <div class="rb-head">
         <span>סוג</span>
         <span>שם קבוצה / משתמש</span>
         <span>תפקיד</span>
-        <span>שם ה-Binding</span>
+        <span>מזהה הרשאה (נוצר אוטומטית)</span>
         <span></span>
       </div>
       <div id="rb-list" class="rb-list"></div>
@@ -123,8 +124,7 @@
     <div class="editor-panel">
       <div class="editor-bar">
         <div class="editor-file">
-          <span class="file-name" dir="ltr">values.yaml</span>
-          <span class="file-note">תחת <code dir="ltr">projects:</code></span>
+          <span class="file-name">תצוגת ה-yaml</span>
         </div>
         <button type="button" id="copy-btn" class="btn-ghost">העתקה</button>
       </div>
@@ -198,7 +198,7 @@
       el.nameHint.className = state.nameTouched ? "hint hint-warn" : "hint";
       el.nameHint.textContent = state.nameTouched
         ? "יש להזין שם Namespace תקין (אותיות קטנות, ספרות ומקפים)."
-        : "אותיות קטנות באנגלית (a-z), ספרות ומקפים בלבד — DNS-1123 (עד 63 תווים).";
+        : "באנגלית, ספרות ומקפים בלבד ועד 63 תווים.";
     } else {
       el.name.classList.toggle("invalid", !ok);
       el.nameHint.className = ok ? "hint hint-ok" : "hint hint-warn";
@@ -210,20 +210,43 @@
     return ok;
   }
 
-  function syncAutoNames() {
-    const ns = el.name.value.trim() || "ns-test";
-    el.rbList.querySelectorAll(".rb-row").forEach((row) => {
-      const nameInput = row.querySelector(".rb-name");
+  const slugify = (s) =>
+    String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+  function cleanSubjectForRb(subject) {
+    return slugify(
+      String(subject || "")
+        .replace(/(?:\s*-\s*)?\bnon[\s-]+interactive\b/gi, " ")
+        .replace(/(?:\s*-\s*)?\bni\b/gi, " ")
+        .replace(/\bteam\b/gi, " ")
+    );
+  }
+
+  function buildAutoRbName(ns, subject, role) {
+    const nsBase = String(ns || "").replace(/^ns-/, "") || ns;
+    const subjSlug = cleanSubjectForRb(subject);
+    const parts = subjSlug ? [nsBase, subjSlug, role] : [nsBase, role];
+    return parts.join("-").slice(0, 63).replace(/-+$/g, "");
+  }
+
+  function syncRowAutoName(row) {
+    const nameInput = row.querySelector(".rb-name");
+    if (nameInput.dataset.custom !== "true") {
+      const ns = el.name.value.trim() || "ns-test";
+      const subj = row.querySelector(".rb-subject").value.trim();
       const role = row.querySelector(".rb-role").value;
-      if (nameInput.dataset.custom !== "true") {
-        nameInput.value = `${ns}-${role}`;
-      }
-    });
+      nameInput.value = buildAutoRbName(ns, subj, role);
+    }
+  }
+
+  function syncAutoNames() {
+    el.rbList.querySelectorAll(".rb-row").forEach(syncRowAutoName);
   }
 
   function addRoleRow(defaults = {}) {
     const ns = el.name.value.trim() || "ns-test";
     const role = defaults.role || "infra-view";
+    const subj = defaults.subject || "";
     const row = document.createElement("div");
     row.className = "rb-row";
     row.innerHTML = `
@@ -231,12 +254,12 @@
         <option value="Group" ${defaults.kind !== "User" ? "selected" : ""}>Group</option>
         <option value="User" ${defaults.kind === "User" ? "selected" : ""}>User</option>
       </select>
-      <input class="rb-subject" type="text" placeholder="Test Group" value="${defaults.subject || ""}">
+      <input class="rb-subject" type="text" placeholder="Test Group" value="${escHtml(subj)}">
       <select class="rb-role" dir="ltr" aria-label="תפקיד">
         <option value="infra-view" ${role === "infra-view" ? "selected" : ""}>infra-view</option>
         <option value="admin" ${role === "admin" ? "selected" : ""}>admin</option>
       </select>
-      <input class="rb-name" type="text" dir="ltr" value="${ns}-${role}" title="שם ה-RoleBinding">
+      <input class="rb-name" type="text" dir="ltr" value="${buildAutoRbName(ns, subj, role)}" title="מזהה הרשאה">
       <button type="button" class="btn-icon rb-remove" title="הסרה">✕</button>
     `;
 
@@ -246,13 +269,14 @@
       renderPreview();
     });
     row.querySelector(".rb-role").addEventListener("change", () => {
-      if (rbNameInput.dataset.custom !== "true") {
-        rbNameInput.value = `${el.name.value.trim() || "ns-test"}-${row.querySelector(".rb-role").value}`;
-      }
+      syncRowAutoName(row);
       renderPreview();
     });
     row.querySelector(".rb-kind").addEventListener("change", renderPreview);
-    row.querySelector(".rb-subject").addEventListener("input", renderPreview);
+    row.querySelector(".rb-subject").addEventListener("input", () => {
+      syncRowAutoName(row);
+      renderPreview();
+    });
     row.querySelector(".rb-remove").addEventListener("click", () => {
       if (el.rbList.children.length > 1) {
         row.remove();
@@ -351,8 +375,8 @@
     lines.push("    roleBindings:");
     lines.push("      instances:");
     spec.roleBindings.forEach((rb) => {
-      const rbName = rb.name || `${ns}-${rb.role}`;
       const subj = rb.subjectName || "Test Group";
+      const rbName = rb.name || buildAutoRbName(ns, rb.subjectName, rb.role);
       lines.push(`        - name: ${rbName}`);
       lines.push("          subjects:");
       lines.push(`            - kind: ${rb.subjectKind}`);
@@ -434,7 +458,7 @@
     state.submitting = true;
     updateSubmitState();
     el.submitBtn.classList.add("loading");
-    el.submitBtn.textContent = "מבשל את ה-Namespace... ☕";
+    el.submitBtn.textContent = "מכין את ה-Namespace... ☕";
     el.feedback.classList.add("hidden");
 
     try {
