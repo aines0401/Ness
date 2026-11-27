@@ -2,18 +2,25 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <title>{% block title %}נס (Ness) — שירות עצמי ל-OpenShift{% endblock %}</title>
-  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+  <title>{% block title %}נס (Ness) — שירות עצמי למשאבי צוות OCP{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <img src="{{ url_for('static', filename='logo.jpg') }}" alt="Ness" class="brand-logo">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M9.2 6.8C9.2 5.6 10.3 5.2 10.3 4M13.6 6.8C13.6 5.6 14.7 5.2 14.7 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <path d="M6 9.5H16.2V14.8C16.2 17.2 14.3 19 11.9 19H10.3C7.9 19 6 17.2 6 14.8V9.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M16.2 10.8H17.6C18.9 10.8 19.9 11.8 19.9 13.1C19.9 14.4 18.9 15.4 17.6 15.4H16.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M6.8 21H15.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </div>
         <div>
           <div class="brand-title">נס · Ness</div>
-          <div class="brand-sub">שירות עצמי ל-OpenShift</div>
+          <div class="brand-sub">שירות עצמי למשאבי צוות OCP</div>
         </div>
       </div>
 

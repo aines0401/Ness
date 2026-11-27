@@ -19,7 +19,7 @@
       <div class="field">
         <label for="ns-name">שם ה-Namespace <span class="req">*</span></label>
         <input id="ns-name" type="text" dir="ltr" maxlength="63" placeholder="ns-test" autocomplete="off" required>
-        <div id="name-hint" class="hint">אותיות קטנות באנגלית (a-z), ספרות ומקפים בלבד — DNS-1123 (עד 63 תווים).</div>
+        <div id="name-hint" class="hint">אותיות קטנות באנגלית (a-z), ספרות ומקפים בלבד (עד 63 תווים).</div>
       </div>
 
       <label class="check-row">
@@ -165,11 +165,13 @@
 
   function highlightYaml(raw) {
     return raw.split("\n").map((line) => {
-      const m = line.match(/^(\s*(?:-\s+)?)([^:\n]+)(:)(.*)$/);
+      const m = line.match(/^(\s*)(-\s+)?([^:\n]+)(:)(.*)$/);
       if (!m) return escHtml(line);
-      const [, prefix, key, colon, val] = m;
+      const [, ws, dash, key, colon, val] = m;
+      const guides = ws.replace(/  /g, '<span class="yi">  </span>');
+      const dashHtml = dash ? `<span class="yd">${escHtml(dash)}</span>` : "";
       const cls = /^\s*"/.test(val) ? "yv-str" : /^\s*(true|false|\d+)$/.test(val) ? "yv-lit" : "yv-val";
-      return `${escHtml(prefix)}<span class="yk">${escHtml(key)}</span>${colon}<span class="${cls}">${escHtml(val)}</span>`;
+      return `${guides}${dashHtml}<span class="yk">${escHtml(key)}</span>${colon}<span class="${cls}">${escHtml(val)}</span>`;
     }).join("\n");
   }
 
@@ -432,7 +434,7 @@
     state.submitting = true;
     updateSubmitState();
     el.submitBtn.classList.add("loading");
-    el.submitBtn.textContent = "יוצר PR...";
+    el.submitBtn.textContent = "מבשל את ה-Namespace... ☕";
     el.feedback.classList.add("hidden");
 
     try {

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="ness-crema" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C27835"/>
+      <stop offset="100%" stop-color="#E59B56"/>
+    </linearGradient>
+  </defs>
+  <rect width="36" height="36" rx="9" fill="url(#ness-crema)"/>
+  <path d="M14.5 11.5C14.5 10.1 15.8 9.6 15.8 8.2M19.5 11.5C19.5 10.1 20.8 9.6 20.8 8.2" stroke="#F9F5EE" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M10.5 14.5H22.5V21C22.5 23.8 20.2 26 17.5 26H15.5C12.8 26 10.5 23.8 10.5 21V14.5Z" stroke="#F9F5EE" stroke-width="1.9" stroke-linejoin="round"/>
+  <path d="M22.5 16H24.2C25.7 16 26.8 17.1 26.8 18.6C26.8 20.1 25.7 21.2 24.2 21.2H22.5" stroke="#F9F5EE" stroke-width="1.9" stroke-linecap="round"/>
+  <path d="M11 28.2H22" stroke="#F9F5EE" stroke-width="1.8" stroke-linecap="round"/>
+</svg>
