@@ -1,38 +1,26 @@
-import os
+import logging
 import re
+from pathlib import Path
 
 import yaml
 from flask import Blueprint, jsonify, render_template, request
 
 from gitops_manager import GitOpsError, ValidationError, create_gitops_pr, redact_secrets
 
+logger = logging.getLogger(__name__)
 namespaces_bp = Blueprint("namespaces", __name__)
 
 DNS_1123_RE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 VALID_SIZES = ("xs", "s", "m", "l", "xl")
 VALID_SUBJECT_KINDS = ("Group", "User")
 VALID_ROLES = ("infra-view", "admin")
-
-
-def _yaml_quote(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
-
-
-def _slugify(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
-
-
-def _clean_subject_for_rb(subject_name: str) -> str:
-    cleaned = re.sub(r"(?:\s*-\s*)?\bnon[\s-]+interactive\b", " ", subject_name, flags=re.IGNORECASE)
-    cleaned = re.sub(r"(?:\s*-\s*)?\bni\b", " ", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\bteam\b", " ", cleaned, flags=re.IGNORECASE)
-    return _slugify(cleaned)
+CUSTOM_QUOTA_FIELDS = ("requests.cpu", "requests.memory", "limits.cpu", "limits.memory")
 
 
 def _default_rb_name(ns_name: str, subject_name: str, role: str) -> str:
     ns_base = re.sub(r"^ns-", "", ns_name) or ns_name
-    subj_slug = _clean_subject_for_rb(subject_name)
+    cleaned = re.sub(r"(?:\s*-\s*)?\b(?:non[\s-]+interactive|ni)\b|\bteam\b", " ", subject_name, flags=re.IGNORECASE)
+    subj_slug = re.sub(r"[^a-z0-9]+", "-", cleaned.lower()).strip("-")
     parts = [ns_base, subj_slug, role] if subj_slug else [ns_base, role]
     return "-".join(parts)[:63].rstrip("-")
 
@@ -47,20 +35,15 @@ def validate_payload(data: dict) -> dict:
             "Namespace name must be a valid DNS-1123 lowercase label (a-z, 0-9, '-', max 63 chars)."
         )
 
-    delete_protection = bool(data.get("deleteProtection", True))
-
     rq = data.get("resourceQuota") or {}
-    rq_enabled = bool(rq.get("enabled", True))
-    rq_clean = {"enabled": rq_enabled}
-
-    if rq_enabled:
+    rq_clean: dict = {"enabled": bool(rq.get("enabled", True))}
+    if rq_clean["enabled"]:
         mode = rq.get("mode", "preset")
         if mode == "preset":
             size = str(rq.get("defaultValues", "")).strip()
             if size not in VALID_SIZES:
                 raise ValidationError(f"Preset size must be one of: {', '.join(VALID_SIZES)}.")
-            rq_clean["mode"] = "preset"
-            rq_clean["defaultValues"] = size
+            rq_clean.update(mode="preset", defaultValues=size)
         elif mode == "custom":
             custom = rq.get("customValues") or {}
             try:
@@ -69,22 +52,10 @@ def validate_payload(data: dict) -> dict:
                 raise ValidationError("Custom quota 'pods' must be a positive integer.") from exc
             if pods <= 0:
                 raise ValidationError("Custom quota 'pods' must be greater than 0.")
-
-            req_cpu = str(custom.get("requests.cpu", "")).strip()
-            req_mem = str(custom.get("requests.memory", "")).strip()
-            lim_cpu = str(custom.get("limits.cpu", "")).strip()
-            lim_mem = str(custom.get("limits.memory", "")).strip()
-            if not all([req_cpu, req_mem, lim_cpu, lim_mem]):
+            values = {field: str(custom.get(field, "")).strip() for field in CUSTOM_QUOTA_FIELDS}
+            if not all(values.values()):
                 raise ValidationError("All custom quota fields are required.")
-
-            rq_clean["mode"] = "custom"
-            rq_clean["customValues"] = {
-                "pods": pods,
-                "requests.cpu": req_cpu,
-                "requests.memory": req_mem,
-                "limits.cpu": lim_cpu,
-                "limits.memory": lim_mem,
-            }
+            rq_clean.update(mode="custom", customValues={"pods": pods, **values})
         else:
             raise ValidationError("Resource quota mode must be 'preset' or 'custom'.")
 
@@ -108,116 +79,63 @@ def validate_payload(data: dict) -> dict:
         if len(rb_name) > 63 or not DNS_1123_RE.match(rb_name):
             raise ValidationError(f"RoleBinding #{idx}: Name '{rb_name}' must be DNS-1123 lowercase.")
 
-        bindings.append(
-            {
-                "name": rb_name,
-                "subjectKind": kind,
-                "subjectName": subject_name,
-                "role": role,
-            }
-        )
+        bindings.append({"name": rb_name, "subjectKind": kind, "subjectName": subject_name, "role": role})
 
     return {
         "name": name,
-        "deleteProtection": delete_protection,
+        "deleteProtection": bool(data.get("deleteProtection", True)),
         "resourceQuota": rq_clean,
         "roleBindings": bindings,
     }
 
 
-def format_project_yaml(spec: dict) -> str:
-    lines = [f"  - name: {spec['name']}"]
-
+def build_project_entry(spec: dict) -> dict:
+    entry: dict = {"name": spec["name"]}
     if spec["deleteProtection"]:
-        lines.extend(
-            [
-                "    annotations:",
-                "      argocd.argoproj.io/sync-options: Delete=false",
-            ]
-        )
+        entry["annotations"] = {"argocd.argoproj.io/sync-options": "Delete=false"}
 
     rq = spec["resourceQuota"]
-    lines.append("    resourceQuota:")
-    lines.append(f"      enabled: {'true' if rq['enabled'] else 'false'}")
     if rq["enabled"]:
-        lines.append("      hard:")
-        if rq["mode"] == "preset":
-            lines.append(f"        defaultValues: {rq['defaultValues']}")
-        else:
-            cv = rq["customValues"]
-            lines.extend(
-                [
-                    "        customValues:",
-                    f"          pods: {cv['pods']}",
-                    f"          requests.cpu: {cv['requests.cpu']}",
-                    f"          requests.memory: {cv['requests.memory']}",
-                    f"          limits.cpu: {cv['limits.cpu']}",
-                    f"          limits.memory: {cv['limits.memory']}",
-                ]
-            )
-
-    lines.append("    roleBindings:")
-    lines.append("      instances:")
-    for rb in spec["roleBindings"]:
-        lines.extend(
-            [
-                f"        - name: {rb['name']}",
-                "          subjects:",
-                f"            - kind: {rb['subjectKind']}",
-                f"              name: {_yaml_quote(rb['subjectName'])}",
-                "          roleRef:",
-                "            kind: ClusterRole",
-                f"            name: {rb['role']}",
-            ]
+        hard = (
+            {"defaultValues": rq["defaultValues"]}
+            if rq["mode"] == "preset"
+            else {"customValues": rq["customValues"]}
         )
-
-    return "\n".join(lines) + "\n"
-
-
-def append_project_entry(file_path: str, spec: dict) -> None:
-    entry = format_project_yaml(spec)
-
-    if os.path.exists(file_path):
-        with open(file_path, "r", encoding="utf-8") as fh:
-            existing_text = fh.read()
+        entry["resourceQuota"] = {"enabled": True, "hard": hard}
     else:
-        existing_text = ""
+        entry["resourceQuota"] = {"enabled": False}
 
-    if not existing_text.strip():
-        with open(file_path, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write("projects:\n" + entry)
-        return
+    entry["roleBindings"] = {
+        "instances": [
+            {
+                "name": rb["name"],
+                "subjects": [{"kind": rb["subjectKind"], "name": rb["subjectName"]}],
+                "roleRef": {"kind": "ClusterRole", "name": rb["role"]},
+            }
+            for rb in spec["roleBindings"]
+        ]
+    }
+    return entry
 
-    parsed = yaml.safe_load(existing_text) or {}
-    projects = parsed.get("projects") if isinstance(parsed, dict) else None
-    if isinstance(projects, list):
-        for item in projects:
-            if isinstance(item, dict) and item.get("name") == spec["name"]:
-                raise ValidationError(f"Namespace '{spec['name']}' already exists in values file.")
 
-    if isinstance(parsed, dict) and "projects" not in parsed:
-        prefix = "" if existing_text.endswith("\n") else "\n"
-        with open(file_path, "a", encoding="utf-8", newline="\n") as fh:
-            fh.write(prefix + "projects:\n" + entry)
-        return
+def append_project_entry(file_path: str | Path, spec: dict) -> None:
+    path = Path(file_path)
+    raw = path.read_text(encoding="utf-8") if path.exists() else ""
+    data = yaml.safe_load(raw) if raw.strip() else {}
+    if not isinstance(data, dict):
+        raise ValidationError("Target values file must contain a YAML mapping.")
 
-    if re.search(r"^projects:\s*\[\s*\]\s*$", existing_text, flags=re.MULTILINE):
-        updated = re.sub(
-            r"^projects:\s*\[\s*\]\s*$",
-            "projects:\n" + entry.rstrip("\n"),
-            existing_text,
-            count=1,
-            flags=re.MULTILINE,
-        )
-        if not updated.endswith("\n"):
-            updated += "\n"
-        with open(file_path, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(updated)
-        return
+    projects = data.get("projects")
+    if not isinstance(projects, list):
+        projects = []
+        data["projects"] = projects
 
-    prefix = "" if existing_text.endswith("\n") else "\n"
-    with open(file_path, "a", encoding="utf-8", newline="\n") as fh:
-        fh.write(prefix + entry)
+    if any(isinstance(item, dict) and item.get("name") == spec["name"] for item in projects):
+        raise ValidationError(f"Namespace '{spec['name']}' already exists in values file.")
+
+    projects.append(build_project_entry(spec))
+    dumped = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    path.write_text(dumped, encoding="utf-8", newline="\n")
 
 
 @namespaces_bp.route("/namespaces", methods=["GET"])
@@ -227,19 +145,37 @@ def namespaces_page():
 
 @namespaces_bp.route("/api/namespaces", methods=["POST"])
 def create_namespace_pr():
+    ns_name = "<unknown>"
     try:
         spec = validate_payload(request.get_json(silent=True))
+        ns_name = spec["name"]
+        rq = spec["resourceQuota"]
+        quota_desc = (
+            "off"
+            if not rq["enabled"]
+            else (rq["defaultValues"].upper() if rq["mode"] == "preset" else f"custom({rq['customValues']['pods']} pods)")
+        )
+        logger.info(
+            'POST /api/namespaces | ns: "%s" | quota: "%s" | roles: %d',
+            ns_name,
+            quota_desc,
+            len(spec["roleBindings"]),
+        )
         pr = create_gitops_pr(
-            branch_prefix=f"feat/namespace-{spec['name']}",
-            commit_message=f"feat(namespaces): add {spec['name']}",
-            pr_title=f"[Ness] Add namespace {spec['name']}",
-            pr_description=f"[Ness] Self-service request to provision OpenShift namespace `{spec['name']}`.",
+            branch_prefix=f"provision/{ns_name}",
+            commit_message=f"feat(namespaces): add {ns_name}",
+            pr_title=f"[Ness] Add namespace {ns_name}",
+            pr_description=f"[Ness] Self-service request to provision OpenShift namespace `{ns_name}`.",
             modifier_fn=lambda path: append_project_entry(path, spec),
         )
-        return jsonify({"status": "ok", "prId": pr["prId"], "prUrl": pr["prUrl"], "namespace": spec["name"]}), 201
+        return jsonify({"success": True, "data": {**pr, "namespace": ns_name}}), 201
     except ValidationError as exc:
+        logger.warning('POST /api/namespaces validation failed (ns: "%s"): %s', ns_name, exc)
         return jsonify({"error": str(exc)}), 400
     except GitOpsError as exc:
+        logger.error('POST /api/namespaces GitOps failed (ns: "%s"): %s', ns_name, exc)
         return jsonify({"error": str(exc)}), 502
     except Exception as exc:
-        return jsonify({"error": f"Unexpected server error: {redact_secrets(str(exc))}"}), 500
+        safe_msg = redact_secrets(str(exc))
+        logger.exception('POST /api/namespaces unexpected error (ns: "%s"): %s', ns_name, safe_msg)
+        return jsonify({"error": f"Unexpected server error: {safe_msg}"}), 500
