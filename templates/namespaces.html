@@ -17,6 +17,12 @@
       </div>
 
       <div class="field">
+        <label for="username">שם משתמש - <bdi>NI</bdi> &rlm;<bdi dir="ltr">(Username)</bdi> <span class="req">*</span></label>
+        <input id="username" name="username" type="text" dir="ltr" maxlength="64" placeholder="e.g. guya" autocomplete="username" required>
+        <div id="username-hint" class="hint">יוצג כפותח הבקשה ב-PR וב-Git commit.</div>
+      </div>
+
+      <div class="field">
         <label for="ns-name">שם ה-Namespace <span class="req">*</span></label>
         <input id="ns-name" type="text" dir="ltr" maxlength="63" placeholder="ns-test" autocomplete="off" required>
         <div id="name-hint" class="hint">באנגלית, ספרות ומקפים בלבד ועד 63 תווים.</div>

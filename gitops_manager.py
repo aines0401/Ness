@@ -111,6 +111,7 @@ def create_gitops_pr(
     pr_description: str,
     modifier_fn,
     target_path: str | None = None,
+    username: str | None = None,
 ) -> dict:
     repo_url = os.getenv("GIT_REPO_URL", "").strip()
     base_branch = os.getenv("GIT_BASE_BRANCH", "main").strip()
@@ -144,6 +145,14 @@ def create_gitops_pr(
     verify_ssl = _resolve_requests_verify()
     tmp_base = "/tmp" if Path("/tmp").is_dir() else None
 
+    requester = (username or "").strip()
+    final_pr_title = f"[Requested by: {requester}] {pr_title}" if requester else pr_title
+    final_pr_description = f"Requested by: {requester}\n\n{pr_description}" if requester else pr_description
+    commit_args = ["commit", "-m", commit_message]
+    if requester:
+        author_email = requester if "@" in requester else f"{requester}@corp.internal"
+        commit_args = ["commit", f"--author={requester} <{author_email}>", "-m", commit_message]
+
     try:
         with tempfile.TemporaryDirectory(prefix="gitops-", dir=tmp_base) as tmpdir:
             repo_dir = Path(tmpdir)
@@ -165,7 +174,7 @@ def create_gitops_pr(
             modifier_fn(target_file)
 
             _run_git(["add", "--", values_path], cwd=repo_dir, env=git_env, pat=ado_pat)
-            _run_git(["commit", "-m", commit_message], cwd=repo_dir, env=git_env, pat=ado_pat)
+            _run_git(commit_args, cwd=repo_dir, env=git_env, pat=ado_pat)
             _run_git(
                 ["push", "--set-upstream", "origin", branch_name],
                 cwd=repo_dir,
@@ -187,8 +196,8 @@ def create_gitops_pr(
             json={
                 "sourceRefName": f"refs/heads/{branch_name}",
                 "targetRefName": f"refs/heads/{base_branch}",
-                "title": pr_title,
-                "description": pr_description,
+                "title": final_pr_title,
+                "description": final_pr_description,
             },
             verify=verify_ssl,
             timeout=30,

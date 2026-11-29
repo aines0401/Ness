@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 namespaces_bp = Blueprint("namespaces", __name__)
 
 DNS_1123_RE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._@\\ -]{1,64}$")
 VALID_SIZES = ("xs", "s", "m", "l", "xl")
 VALID_SUBJECT_KINDS = ("Group", "User")
 VALID_ROLES = ("infra-view", "admin")
@@ -28,6 +29,10 @@ def _default_rb_name(ns_name: str, subject_name: str, role: str) -> str:
 def validate_payload(data: dict) -> dict:
     if not isinstance(data, dict):
         raise ValidationError("Invalid JSON payload.")
+
+    username = str(data.get("username", "")).strip()
+    if not username or not USERNAME_RE.match(username):
+        raise ValidationError("Username is required (1-64 safe characters).")
 
     name = str(data.get("name", "")).strip()
     if not name or len(name) > 63 or not DNS_1123_RE.match(name):
@@ -82,6 +87,7 @@ def validate_payload(data: dict) -> dict:
         bindings.append({"name": rb_name, "subjectKind": kind, "subjectName": subject_name, "role": role})
 
     return {
+        "username": username,
         "name": name,
         "deleteProtection": bool(data.get("deleteProtection", True)),
         "resourceQuota": rq_clean,
@@ -155,8 +161,10 @@ def create_namespace_pr():
             if not rq["enabled"]
             else (rq["defaultValues"].upper() if rq["mode"] == "preset" else f"custom({rq['customValues']['pods']} pods)")
         )
+        username = spec["username"]
         logger.info(
-            'POST /api/namespaces | ns: "%s" | quota: "%s" | roles: %d',
+            'POST /api/namespaces | user: "%s" | ns: "%s" | quota: "%s" | roles: %d',
+            username,
             ns_name,
             quota_desc,
             len(spec["roleBindings"]),
@@ -164,9 +172,10 @@ def create_namespace_pr():
         pr = create_gitops_pr(
             branch_prefix=f"provision/{ns_name}",
             commit_message=f"feat(namespaces): add {ns_name}",
-            pr_title=f"[Ness] Add namespace {ns_name}",
-            pr_description=f"[Ness] Self-service request to provision OpenShift namespace `{ns_name}`.",
+            pr_title=f"Provision namespace {ns_name}",
+            pr_description=f"Self-service request to provision OpenShift namespace `{ns_name}`.",
             modifier_fn=lambda path: append_project_entry(path, spec),
+            username=username,
         )
         return jsonify({"success": True, "data": {**pr, "namespace": ns_name}}), 201
     except ValidationError as exc:

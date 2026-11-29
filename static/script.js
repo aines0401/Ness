@@ -2,9 +2,10 @@
   const DNS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
   const CUSTOM_DEFAULTS = { "c-pods": "20", "c-req-cpu": "4", "c-req-mem": "4Gi", "c-lim-cpu": "8", "c-lim-mem": "8Gi" };
   const $ = (id) => document.getElementById(id);
-  const state = { quotaMode: "preset", presetSize: "s", rawYaml: "", submitting: false, nameTouched: false };
+  const state = { quotaMode: "preset", presetSize: "s", rawYaml: "", submitting: false, nameTouched: false, userTouched: false };
   const el = {
-    form: $("ns-form"), name: $("ns-name"), nameHint: $("name-hint"), delProt: $("delete-protection"),
+    form: $("ns-form"), username: $("username"), usernameHint: $("username-hint"),
+    name: $("ns-name"), nameHint: $("name-hint"), delProt: $("delete-protection"),
     rqEnabled: $("rq-enabled"), rqBody: $("rq-body"), segmented: document.querySelector(".segmented"),
     presetPanel: $("preset-panel"), customPanel: $("custom-panel"), rbList: $("rb-list"),
     addRbBtn: $("add-rb-btn"), preview: $("yaml-preview"), copyBtn: $("copy-btn"), submitBtn: $("submit-btn"), feedback: $("feedback"),
@@ -17,7 +18,15 @@
     return (slug ? [base, slug, role] : [base, role]).join("-").slice(0, 63).replace(/-+$/g, "");
   };
   const isNameValid = () => { const v = el.name.value.trim(); return v.length > 0 && v.length <= 63 && DNS_RE.test(v); };
-  const updateSubmit = () => { el.submitBtn.disabled = state.submitting || !isNameValid(); };
+  const isUserValid = () => el.username.value.trim().length > 0;
+  const updateSubmit = () => { el.submitBtn.disabled = state.submitting || !isNameValid() || !isUserValid(); };
+  const validateUser = () => {
+    const ok = isUserValid();
+    el.username.classList.toggle("invalid", state.userTouched && !ok);
+    el.usernameHint.className = state.userTouched && !ok ? "hint hint-warn" : "hint";
+    el.usernameHint.textContent = state.userTouched && !ok ? "יש להזין שם משתמש." : "יוצג כפותח הבקשה ב-PR וב-Git commit.";
+    updateSubmit(); return ok;
+  };
   const validateName = () => {
     const v = el.name.value.trim(), ok = isNameValid();
     el.name.classList.toggle("invalid", v ? !ok : state.nameTouched);
@@ -33,7 +42,7 @@
   };
 
   const collectPayload = () => ({
-    name: el.name.value.trim(), deleteProtection: el.delProt.checked,
+    username: el.username.value.trim(), name: el.name.value.trim(), deleteProtection: el.delProt.checked,
     resourceQuota: !el.rqEnabled.checked ? { enabled: false } : state.quotaMode === "preset"
       ? { enabled: true, mode: "preset", defaultValues: state.presetSize }
       : { enabled: true, mode: "custom", customValues: { pods: Number($("c-pods").value) || 0, "requests.cpu": $("c-req-cpu").value.trim(), "requests.memory": $("c-req-mem").value.trim(), "limits.cpu": $("c-lim-cpu").value.trim(), "limits.memory": $("c-lim-mem").value.trim() } },
@@ -78,13 +87,15 @@
     el.rbList.appendChild(row); renderPreview();
   };
   const resetForm = () => {
-    el.name.value = ""; state.nameTouched = false; el.delProt.checked = el.rqEnabled.checked = true;
+    el.username.value = ""; el.name.value = ""; state.userTouched = state.nameTouched = false;
+    el.delProt.checked = el.rqEnabled.checked = true;
     el.rqBody.classList.remove("hidden"); setQuotaMode("preset"); state.presetSize = "s";
     el.presetPanel.querySelectorAll(".size-card").forEach((c) => c.classList.toggle("active", c.dataset.size === "s"));
     Object.entries(CUSTOM_DEFAULTS).forEach(([id, val]) => { $(id).value = val; });
-    el.rbList.innerHTML = ""; addRoleRow(); el.feedback.classList.add("hidden"); validateName(); el.name.focus();
+    el.rbList.innerHTML = ""; addRoleRow(); el.feedback.classList.add("hidden"); validateUser(); validateName(); el.username.focus();
   };
 
+  el.username.addEventListener("input", () => { state.userTouched = true; validateUser(); renderPreview(); });
   el.name.addEventListener("input", () => { state.nameTouched = true; validateName(); el.rbList.querySelectorAll(".rb-row").forEach(syncRowName); renderPreview(); });
   el.delProt.addEventListener("change", renderPreview);
   el.rqEnabled.addEventListener("change", () => { el.rqBody.classList.toggle("hidden", !el.rqEnabled.checked); renderPreview(); });
@@ -101,7 +112,9 @@
   el.copyBtn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(state.rawYaml); clearTimeout(copyTimer); el.copyBtn.textContent = "הועתק! ✓"; copyTimer = setTimeout(() => (el.copyBtn.textContent = "העתקה"), 2000); } catch (_) {} });
   el.form.addEventListener("submit", async (e) => {
     e.preventDefault(); if (state.submitting) return;
-    state.nameTouched = true; if (!validateName()) return el.name.focus();
+    state.userTouched = state.nameTouched = true;
+    if (!validateUser()) return el.username.focus();
+    if (!validateName()) return el.name.focus();
     const payload = collectPayload();
     if (payload.roleBindings.some((rb) => !rb.subjectName)) return showFeedback("error", "<strong>✕ שגיאת ולידציה:</strong> יש למלא שם קבוצה או משתמש בכל שורת הרשאה.");
     state.submitting = true; updateSubmit(); el.submitBtn.classList.add("loading");
@@ -114,5 +127,5 @@
     } catch (err) { showFeedback("error", `<strong>✕ שגיאת תקשורת:</strong> ${esc(err.message)}`); }
     finally { state.submitting = false; el.submitBtn.classList.remove("loading"); el.submitBtn.textContent = "פתיחת Pull Request ◂"; updateSubmit(); }
   });
-  addRoleRow(); validateName();
+  addRoleRow(); validateUser(); validateName();
 })();
