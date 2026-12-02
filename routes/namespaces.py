@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -16,6 +17,19 @@ VALID_SIZES = ("xs", "s", "m", "l", "xl")
 VALID_SUBJECT_KINDS = ("Group", "User")
 VALID_ROLES = ("infra-view", "admin")
 CUSTOM_QUOTA_FIELDS = ("requests.cpu", "requests.memory", "limits.cpu", "limits.memory")
+DEFAULT_CLUSTERS = ("dev", "stage", "prod")
+DEFAULT_VALUES_PATH_TEMPLATE = "namespaces/{cluster}/values.yaml"
+
+
+def _get_valid_clusters() -> tuple[str, ...]:
+    raw = os.getenv("CLUSTERS", "").strip()
+    clusters = tuple(c.strip() for c in raw.split(",") if c.strip()) if raw else DEFAULT_CLUSTERS
+    return clusters or DEFAULT_CLUSTERS
+
+
+def _resolve_values_path(cluster: str) -> str:
+    template = os.getenv("TARGET_VALUES_PATH_TEMPLATE", DEFAULT_VALUES_PATH_TEMPLATE).strip() or DEFAULT_VALUES_PATH_TEMPLATE
+    return template.format(cluster=cluster)
 
 
 def _default_rb_name(ns_name: str, subject_name: str, role: str) -> str:
@@ -33,6 +47,11 @@ def validate_payload(data: dict) -> dict:
     username = str(data.get("username", "")).strip()
     if not username or not USERNAME_RE.match(username):
         raise ValidationError("Username is required (1-64 safe characters).")
+
+    valid_clusters = _get_valid_clusters()
+    cluster = str(data.get("cluster", "")).strip()
+    if cluster not in valid_clusters:
+        raise ValidationError(f"Cluster must be one of: {', '.join(valid_clusters)}.")
 
     name = str(data.get("name", "")).strip()
     if not name or len(name) > 63 or not DNS_1123_RE.match(name):
@@ -88,6 +107,7 @@ def validate_payload(data: dict) -> dict:
 
     return {
         "username": username,
+        "cluster": cluster,
         "name": name,
         "deleteProtection": bool(data.get("deleteProtection", True)),
         "resourceQuota": rq_clean,
@@ -146,7 +166,7 @@ def append_project_entry(file_path: str | Path, spec: dict) -> None:
 
 @namespaces_bp.route("/namespaces", methods=["GET"])
 def namespaces_page():
-    return render_template("namespaces.html", active_page="namespaces")
+    return render_template("namespaces.html", active_page="namespaces", clusters=_get_valid_clusters())
 
 
 @namespaces_bp.route("/api/namespaces", methods=["POST"])
@@ -155,6 +175,8 @@ def create_namespace_pr():
     try:
         spec = validate_payload(request.get_json(silent=True))
         ns_name = spec["name"]
+        cluster = spec["cluster"]
+        target_path = _resolve_values_path(cluster)
         rq = spec["resourceQuota"]
         quota_desc = (
             "off"
@@ -163,21 +185,23 @@ def create_namespace_pr():
         )
         username = spec["username"]
         logger.info(
-            'POST /api/namespaces | user: "%s" | ns: "%s" | quota: "%s" | roles: %d',
+            'POST /api/namespaces | user: "%s" | cluster: "%s" | ns: "%s" | quota: "%s" | roles: %d',
             username,
+            cluster,
             ns_name,
             quota_desc,
             len(spec["roleBindings"]),
         )
         pr = create_gitops_pr(
-            branch_prefix=f"provision/{ns_name}",
-            commit_message=f"feat(namespaces): add {ns_name}",
-            pr_title=f"Provision namespace {ns_name}",
-            pr_description=f"Self-service request to provision OpenShift namespace `{ns_name}`.",
+            branch_prefix=f"provision/{cluster}-{ns_name}",
+            commit_message=f"feat({cluster}): add namespace {ns_name}",
+            pr_title=f"Provision namespace {ns_name} ({cluster})",
+            pr_description=f"Self-service request to provision OpenShift namespace `{ns_name}` on cluster `{cluster}`.",
             modifier_fn=lambda path: append_project_entry(path, spec),
+            target_path=target_path,
             username=username,
         )
-        return jsonify({"success": True, "data": {**pr, "namespace": ns_name}}), 201
+        return jsonify({"success": True, "data": {**pr, "namespace": ns_name, "cluster": cluster, "targetPath": target_path}}), 201
     except ValidationError as exc:
         logger.warning('POST /api/namespaces validation failed (ns: "%s"): %s', ns_name, exc)
         return jsonify({"error": str(exc)}), 400

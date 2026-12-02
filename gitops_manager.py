@@ -169,6 +169,8 @@ def create_gitops_pr(
             _run_git(["config", "user.email", git_user_email], cwd=repo_dir, env=git_env, pat=ado_pat)
 
             target_file = repo_dir / values_path
+            if not target_file.resolve().is_relative_to(repo_dir.resolve()):
+                raise ValidationError("Invalid target values path.")
             target_file.parent.mkdir(parents=True, exist_ok=True)
             logger.info('Modifying %s and committing to "%s"', values_path, branch_name)
             modifier_fn(target_file)

@@ -4,7 +4,7 @@
   const $ = (id) => document.getElementById(id);
   const state = { quotaMode: "preset", presetSize: "s", rawYaml: "", submitting: false, nameTouched: false, userTouched: false };
   const el = {
-    form: $("ns-form"), username: $("username"), usernameHint: $("username-hint"),
+    form: $("ns-form"), username: $("username"), usernameHint: $("username-hint"), cluster: $("cluster"),
     name: $("ns-name"), nameHint: $("name-hint"), delProt: $("delete-protection"),
     rqEnabled: $("rq-enabled"), rqBody: $("rq-body"), segmented: document.querySelector(".segmented"),
     presetPanel: $("preset-panel"), customPanel: $("custom-panel"), rbList: $("rb-list"),
@@ -42,7 +42,7 @@
   };
 
   const collectPayload = () => ({
-    username: el.username.value.trim(), name: el.name.value.trim(), deleteProtection: el.delProt.checked,
+    username: el.username.value.trim(), cluster: el.cluster.value, name: el.name.value.trim(), deleteProtection: el.delProt.checked,
     resourceQuota: !el.rqEnabled.checked ? { enabled: false } : state.quotaMode === "preset"
       ? { enabled: true, mode: "preset", defaultValues: state.presetSize }
       : { enabled: true, mode: "custom", customValues: { pods: Number($("c-pods").value) || 0, "requests.cpu": $("c-req-cpu").value.trim(), "requests.memory": $("c-req-mem").value.trim(), "limits.cpu": $("c-lim-cpu").value.trim(), "limits.memory": $("c-lim-mem").value.trim() } },
@@ -87,7 +87,7 @@
     el.rbList.appendChild(row); renderPreview();
   };
   const resetForm = () => {
-    el.username.value = ""; el.name.value = ""; state.userTouched = state.nameTouched = false;
+    el.username.value = ""; el.cluster.selectedIndex = 0; el.name.value = ""; state.userTouched = state.nameTouched = false;
     el.delProt.checked = el.rqEnabled.checked = true;
     el.rqBody.classList.remove("hidden"); setQuotaMode("preset"); state.presetSize = "s";
     el.presetPanel.querySelectorAll(".size-card").forEach((c) => c.classList.toggle("active", c.dataset.size === "s"));
