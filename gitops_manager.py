@@ -68,15 +68,24 @@ def redact_secrets(text: str, pat: str = "") -> str:
         except GitOpsError:
             secret = os.getenv("ADO_PAT", "").strip()
 
+    secrets = set()
     if secret:
-        for variant in {
-            secret,
-            quote(secret, safe=""),
-            _basic_auth_token(secret),
-            base64.b64encode(secret.encode("utf-8")).decode("ascii"),
-        }:
-            if variant:
-                result = result.replace(variant, "***REDACTED***")
+        secrets.update(
+            {
+                secret,
+                quote(secret, safe=""),
+                _basic_auth_token(secret),
+                base64.b64encode(secret.encode("utf-8")).decode("ascii"),
+            }
+        )
+    for env_key in ("OIDC_CLIENT_SECRET", "FLASK_SECRET_KEY"):
+        val = os.getenv(env_key, "").strip()
+        if val:
+            secrets.add(val)
+
+    for variant in secrets:
+        if variant:
+            result = result.replace(variant, "***REDACTED***")
     return result
 
 

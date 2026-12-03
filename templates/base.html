@@ -31,6 +31,12 @@
           <span class="nav-icon">◂</span> Namespaces
         </a>
       </nav>
+      {% if session.get('user') %}
+      <div class="sidebar-user">
+        <span class="user-name" dir="ltr">{{ session.user.username }}</span>
+        <a href="{{ url_for('logout') }}" class="logout-link">התנתקות</a>
+      </div>
+      {% endif %}
     </aside>
 
     <main class="main-content">

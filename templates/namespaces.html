@@ -18,7 +18,7 @@
 
       <div class="field">
         <label for="username">שם משתמש - <bdi>NI</bdi> &rlm;<bdi dir="ltr">(Username)</bdi> <span class="req">*</span></label>
-        <input id="username" name="username" type="text" dir="ltr" maxlength="64" placeholder="e.g. guya" autocomplete="username" required>
+        <input id="username" name="username" type="text" dir="ltr" maxlength="64" placeholder="e.g. guya" autocomplete="username" {% if session.get('user') %}value="{{ session.user.username }}" readonly{% endif %} required>
         <div id="username-hint" class="hint">יוצג כפותח הבקשה ב-PR וב-Git commit.</div>
       </div>
 
@@ -128,6 +128,11 @@
         <span></span>
       </div>
       <div id="rb-list" class="rb-list"></div>
+      {% if session.get('user', {}).get('groups') %}
+      <datalist id="sso-groups">
+        {% for g in session.user.groups %}<option value="{{ g }}"></option>{% endfor %}
+      </datalist>
+      {% endif %}
     </section>
 
     <div class="form-actions">

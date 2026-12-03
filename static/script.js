@@ -83,11 +83,12 @@
   };
   const addRoleRow = () => {
     const row = document.createElement("div"); row.className = "rb-row";
-    row.innerHTML = `<select class="rb-kind" dir="ltr" aria-label="סוג"><option value="Group" selected>Group</option><option value="User">User</option></select><input class="rb-subject" type="text" placeholder="Test Group"><select class="rb-role" dir="ltr" aria-label="תפקיד"><option value="infra-view" selected>infra-view</option><option value="admin">admin</option></select><input class="rb-name" type="text" dir="ltr" value="${autoRbName(el.name.value.trim() || "ns-test", "", "infra-view")}" title="מזהה הרשאה"><button type="button" class="btn-icon rb-remove" title="הסרה">✕</button>`;
+    row.innerHTML = `<select class="rb-kind" dir="ltr" aria-label="סוג"><option value="Group" selected>Group</option><option value="User">User</option></select><input class="rb-subject" type="text" list="sso-groups" placeholder="Test Group"><select class="rb-role" dir="ltr" aria-label="תפקיד"><option value="infra-view" selected>infra-view</option><option value="admin">admin</option></select><input class="rb-name" type="text" dir="ltr" value="${autoRbName(el.name.value.trim() || "ns-test", "", "infra-view")}" title="מזהה הרשאה"><button type="button" class="btn-icon rb-remove" title="הסרה">✕</button>`;
     el.rbList.appendChild(row); renderPreview();
   };
   const resetForm = () => {
-    el.username.value = ""; el.cluster.selectedIndex = 0; el.name.value = ""; state.userTouched = state.nameTouched = false;
+    if (!el.username.readOnly) el.username.value = "";
+    el.cluster.selectedIndex = 0; el.name.value = ""; state.userTouched = state.nameTouched = false;
     el.delProt.checked = el.rqEnabled.checked = true;
     el.rqBody.classList.remove("hidden"); setQuotaMode("preset"); state.presetSize = "s";
     el.presetPanel.querySelectorAll(".size-card").forEach((c) => c.classList.toggle("active", c.dataset.size === "s"));
@@ -104,7 +105,12 @@
   el.segmented.addEventListener("click", ({ target }) => { const b = target.closest(".seg-btn"); if (b) { setQuotaMode(b.dataset.mode); renderPreview(); } });
   el.presetPanel.addEventListener("click", ({ target }) => { const c = target.closest(".size-card"); if (!c) return; state.presetSize = c.dataset.size; el.presetPanel.querySelectorAll(".size-card").forEach((x) => x.classList.toggle("active", x === c)); renderPreview(); });
   el.rbList.addEventListener("input", ({ target }) => { const r = target.closest(".rb-row"); if (!r) return; if (target.classList.contains("rb-name")) target.dataset.custom = target.value.trim() ? "true" : "false"; else if (target.classList.contains("rb-subject")) syncRowName(r); renderPreview(); });
-  el.rbList.addEventListener("change", ({ target }) => { const r = target.closest(".rb-row"); if (r && target.classList.contains("rb-role")) syncRowName(r); renderPreview(); });
+  el.rbList.addEventListener("change", ({ target }) => {
+    const r = target.closest(".rb-row"); if (!r) return;
+    if (target.classList.contains("rb-role")) syncRowName(r);
+    else if (target.classList.contains("rb-kind")) target.value === "Group" ? r.querySelector(".rb-subject").setAttribute("list", "sso-groups") : r.querySelector(".rb-subject").removeAttribute("list");
+    renderPreview();
+  });
   el.rbList.addEventListener("click", ({ target }) => { if (target.closest(".rb-remove") && el.rbList.children.length > 1) { target.closest(".rb-row").remove(); renderPreview(); } });
   el.feedback.addEventListener("click", ({ target }) => { if (target.closest(".alert-close")) el.feedback.classList.add("hidden"); else if (target.closest("#reset-btn")) resetForm(); });
 
@@ -121,6 +127,7 @@
     el.submitBtn.textContent = "מכין את ה-Namespace... ☕"; el.feedback.classList.add("hidden");
     try {
       const res = await fetch("/api/namespaces", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (res.status === 401) return (window.location.href = "/login");
       const body = await res.json();
       if (!res.ok) showFeedback("error", `<strong>✕ הבקשה נכשלה:</strong> ${esc(body.error || "שגיאה לא ידועה.")}`);
       else { const pr = body.data || body; showFeedback("success", `<strong>✓ ${pr.prId ? `Pull Request #${esc(pr.prId)}` : "Pull Request"} נוצר בהצלחה!</strong> <a href="${esc(pr.prUrl)}" target="_blank" rel="noopener noreferrer">צפייה ב-PR ב-Azure DevOps ◂</a><button type="button" id="reset-btn" class="btn-reset">יצירת Namespace נוסף</button>`); }

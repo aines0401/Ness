@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import yaml
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template, request, session
 
 from gitops_manager import GitOpsError, ValidationError, create_gitops_pr, redact_secrets
 
@@ -173,7 +173,11 @@ def namespaces_page():
 def create_namespace_pr():
     ns_name = "<unknown>"
     try:
-        spec = validate_payload(request.get_json(silent=True))
+        raw_payload = request.get_json(silent=True)
+        payload = dict(raw_payload) if isinstance(raw_payload, dict) else raw_payload
+        if isinstance(payload, dict) and isinstance(session.get("user"), dict):
+            payload["username"] = session["user"].get("username", "")
+        spec = validate_payload(payload)
         ns_name = spec["name"]
         cluster = spec["cluster"]
         target_path = _resolve_values_path(cluster)

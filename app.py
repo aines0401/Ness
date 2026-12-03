@@ -1,10 +1,12 @@
 import logging
 import os
+import re
 import sys
 import time
 import uuid
+from urllib.parse import urlencode
 
-from flask import Flask, g, jsonify, redirect, request, url_for
+from flask import Flask, g, jsonify, redirect, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from gitops_manager import REQUEST_ID, _clean_repo_url, redact_secrets
@@ -21,9 +23,12 @@ LEVEL_STYLE = {
 MODULE_STYLE = {
     "routes.namespaces": ("\033[35m", " HTTP "),
     "http": ("\033[35m", " HTTP "),
+    "auth": ("\033[35m", " AUTH "),
     "gitops_manager": ("\033[34m", "GITOPS"),
     "gitops_manager.ado": ("\033[34m", " ADO  "),
 }
+PUBLIC_PATHS = ("/healthz", "/login", "/callback", "/logout")
+_TRUTHY_VALUES = {"1", "true", "yes", "on"}
 
 
 class AnsiColorFormatter(logging.Formatter):
@@ -57,17 +62,51 @@ def _configure_logging(flask_app: Flask) -> None:
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
 
+def _init_sso(flask_app: Flask):
+    if os.getenv("SSO_ENABLED", "false").strip().lower() not in _TRUTHY_VALUES:
+        return None
+
+    required = ("FLASK_SECRET_KEY", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_METADATA_URL")
+    missing = [key for key in required if not os.getenv(key, "").strip()]
+    if missing:
+        raise RuntimeError(f"SSO_ENABLED=true but missing required env vars: {', '.join(missing)}")
+
+    from authlib.integrations.flask_client import OAuth
+
+    flask_app.secret_key = os.getenv("FLASK_SECRET_KEY", "").strip()
+    secure_cookie = os.getenv("SESSION_COOKIE_SECURE", "true").strip().lower() in _TRUTHY_VALUES
+    flask_app.config.update(
+        SESSION_COOKIE_SECURE=secure_cookie,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+    )
+
+    oauth = OAuth(flask_app)
+    oauth.register(
+        name="rhbk",
+        client_id=os.getenv("OIDC_CLIENT_ID", "").strip(),
+        client_secret=os.getenv("OIDC_CLIENT_SECRET", "").strip(),
+        server_metadata_url=os.getenv("OIDC_METADATA_URL", "").strip(),
+        client_kwargs={"scope": os.getenv("OIDC_SCOPES", "openid profile email").strip()},
+    )
+    return oauth
+
+
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 _configure_logging(app)
+oauth = _init_sso(app)
+SSO_ENABLED = oauth is not None
 app.register_blueprint(namespaces_bp)
 
 logger = logging.getLogger("http")
+auth_logger = logging.getLogger("auth")
 logger.info(
-    "Ness portal started | repo=%s | branch=%s | target=%s | ado=%s/%s/%s | pat=%s",
+    "Ness portal started | sso=%s | repo=%s | branch=%s | clusters=%s | ado=%s/%s/%s | pat=%s",
+    "enabled" if SSO_ENABLED else "disabled",
     _clean_repo_url(os.getenv("GIT_REPO_URL", "").strip()) or "<unset>",
     os.getenv("GIT_BASE_BRANCH", "main").strip(),
-    os.getenv("TARGET_VALUES_PATH", "values.yaml").strip(),
+    os.getenv("CLUSTERS", "dev,stage,prod").strip(),
     os.getenv("ADO_BASE_URL", "").strip() or "<unset>",
     os.getenv("ADO_PROJECT", "").strip() or "<unset>",
     os.getenv("ADO_REPO_NAME", "").strip() or "<unset>",
@@ -79,6 +118,12 @@ logger.info(
 def _start_request():
     g.start_time = time.perf_counter()
     g.req_token = REQUEST_ID.set(f"req-{uuid.uuid4().hex[:4]}")
+
+    if SSO_ENABLED and not request.path.startswith(PUBLIC_PATHS) and not request.path.startswith("/static/"):
+        if "user" not in session:
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "Session expired — please refresh and sign in again."}), 401
+            return redirect(url_for("login"))
 
 
 @app.after_request
@@ -112,6 +157,66 @@ def index():
 @app.route("/healthz")
 def healthz():
     return "OK", 200
+
+
+@app.route("/login")
+def login():
+    if not SSO_ENABLED:
+        return redirect(url_for("index"))
+    return oauth.rhbk.authorize_redirect(url_for("callback", _external=True))
+
+
+def _extract_groups(userinfo: dict) -> list[str]:
+    claim = os.getenv("OIDC_GROUPS_CLAIM", "groups").strip() or "groups"
+    raw = userinfo.get(claim) or []
+    if isinstance(raw, str):
+        raw = [raw]
+    groups = [str(g).strip().lstrip("/") for g in raw if str(g).strip()]
+    pattern = os.getenv("SSO_GROUP_FILTER", "").strip()
+    if pattern:
+        regex = re.compile(pattern)
+        groups = [g for g in groups if regex.search(g)]
+    if len(groups) > 40:
+        auth_logger.warning("User has %d SSO groups; consider setting SSO_GROUP_FILTER to avoid cookie size limits", len(groups))
+    return sorted(set(groups))
+
+
+@app.route("/callback")
+def callback():
+    if not SSO_ENABLED:
+        return redirect(url_for("index"))
+    token = oauth.rhbk.authorize_access_token()
+    userinfo = token.get("userinfo") or oauth.rhbk.userinfo()
+    username = userinfo.get("preferred_username") or userinfo.get("sub") or ""
+    groups = _extract_groups(userinfo)
+    session["user"] = {
+        "username": username,
+        "email": userinfo.get("email", ""),
+        "name": userinfo.get("name", ""),
+        "groups": groups,
+    }
+    if token.get("id_token"):
+        session["id_token"] = token["id_token"]
+    auth_logger.info('SSO login succeeded | user: "%s" | groups: %d', username, len(groups))
+    return redirect(url_for("namespaces.namespaces_page"))
+
+
+@app.route("/logout")
+def logout():
+    user = session.get("user", {}).get("username")
+    id_token = session.get("id_token")
+    session.clear()
+    if user:
+        auth_logger.info('SSO logout | user: "%s"', user)
+    if not SSO_ENABLED:
+        return redirect(url_for("index"))
+    end_session = oauth.rhbk.load_server_metadata().get("end_session_endpoint")
+    if end_session:
+        params = {"post_logout_redirect_uri": url_for("index", _external=True)}
+        if id_token:
+            params["id_token_hint"] = id_token
+        return redirect(f"{end_session}?{urlencode(params)}")
+    return redirect(url_for("index"))
 
 
 @app.errorhandler(Exception)
